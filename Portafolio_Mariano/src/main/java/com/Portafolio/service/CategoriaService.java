@@ -1,3 +1,4 @@
+
 package com.Portafolio.service;
 
 import com.Portafolio.domain.Categoria;
@@ -23,9 +24,11 @@ public class CategoriaService {
 
     @Transactional(readOnly = true)
     public List<Categoria> getCategorias(boolean activo) {
+
         if (activo) {
             return categoriaRepository.findByActivoTrue();
         }
+
         return categoriaRepository.findAll();
     }
 
@@ -36,6 +39,7 @@ public class CategoriaService {
         if (imagenFile != null && !imagenFile.isEmpty()) {
             String rutaImagen =
                     localStorageService.guardarImagen(imagenFile);
+
             categoria.setRutaImagen(rutaImagen);
         }
 
@@ -49,6 +53,7 @@ public class CategoriaService {
 
     @Transactional(readOnly = true)
     public Categoria getCategoria(Categoria categoria) {
+
         return categoriaRepository.findById(categoria.getIdCategoria())
                 .orElse(null);
     }
