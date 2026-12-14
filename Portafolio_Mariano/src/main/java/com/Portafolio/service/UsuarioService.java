@@ -22,10 +22,12 @@ public class UsuarioService {
     private final LocalStorageService localStorageService;
     private final PasswordEncoder passwordEncoder;
 
-    public UsuarioService(UsuarioRepository usuarioRepository,
+    public UsuarioService(
+            UsuarioRepository usuarioRepository,
             RolRepository rolRepository,
             LocalStorageService localStorageService,
             PasswordEncoder passwordEncoder) {
+
         this.usuarioRepository = usuarioRepository;
         this.rolRepository = rolRepository;
         this.localStorageService = localStorageService;
@@ -37,6 +39,7 @@ public class UsuarioService {
         if (activo) {
             return usuarioRepository.findByActivoTrue();
         }
+
         return usuarioRepository.findAll();
     }
 
@@ -53,93 +56,132 @@ public class UsuarioService {
     @Transactional(readOnly = true)
     public Optional<Usuario> getUsuarioPorUsernameYPassword(
             String username, String password) {
-        return usuarioRepository.findByUsernameAndPassword(username, password);
+
+        return usuarioRepository.findByUsernameAndPassword(
+                username, password);
     }
 
     @Transactional(readOnly = true)
     public Optional<Usuario> getUsuarioPorUsernameOCorreo(
             String username, String correo) {
-        return usuarioRepository.findByUsernameOrCorreo(username, correo);
+
+        return usuarioRepository.findByUsernameOrCorreo(
+                username, correo);
     }
 
     @Transactional(readOnly = true)
     public boolean existeUsuarioPorUsernameOCorreo(
             String username, String correo) {
-        return usuarioRepository.existsByUsernameOrCorreo(username, correo);
+
+        return usuarioRepository.existsByUsernameOrCorreo(
+                username, correo);
     }
 
-    // Se utiliza en UsuarioController para cargar los roles disponibles.
     @Transactional(readOnly = true)
     public List<Rol> getRoles() {
         return rolRepository.findAll();
     }
 
     @Transactional
-    public void save(Usuario usuario, MultipartFile imagenFile,
+    public void save(
+            Usuario usuario,
+            MultipartFile imagenFile,
             boolean encriptaClave) {
 
-        final Integer idUser = usuario.getIdUsuario();
+        Integer idUsuario = usuario.getIdUsuario();
 
-        Optional<Usuario> usuarioDuplicado =
-                usuarioRepository.findByUsernameOrCorreo(
-                        null, usuario.getCorreo());
+        // Comprobar que el username no esté duplicado.
+        Optional<Usuario> usuarioConUsername =
+                usuarioRepository.findByUsername(usuario.getUsername());
 
-        if (usuarioDuplicado.isPresent()) {
-            Usuario encontrado = usuarioDuplicado.get();
+        if (usuarioConUsername.isPresent()
+                && (idUsuario == null
+                || !usuarioConUsername.get().getIdUsuario().equals(idUsuario))) {
 
-            if (idUser == null
-                    || !encontrado.getIdUsuario().equals(idUser)) {
+            throw new DataIntegrityViolationException(
+                    "El nombre de usuario ya está en uso.");
+        }
+
+        // Comprobar que el correo no esté duplicado.
+        if (usuario.getCorreo() != null
+                && !usuario.getCorreo().isBlank()) {
+
+            Optional<Usuario> usuarioConCorreo =
+                    usuarioRepository.findByUsernameOrCorreo(
+                            null, usuario.getCorreo());
+
+            if (usuarioConCorreo.isPresent()
+                    && (idUsuario == null
+                    || !usuarioConCorreo.get().getIdUsuario().equals(idUsuario))) {
+
                 throw new DataIntegrityViolationException(
-                        "El correo ya está en uso por otro usuario.");
+                        "El correo ya está en uso.");
             }
         }
 
-        var asignarRol = false;
+        boolean asignarRol = false;
 
-        if (usuario.getIdUsuario() == null) {
+        if (idUsuario == null) {
+
             if (usuario.getPassword() == null
                     || usuario.getPassword().isBlank()) {
+
                 throw new IllegalArgumentException(
                         "La contraseña es obligatoria para nuevos usuarios.");
             }
 
-            usuario.setPassword(encriptaClave
-                    ? passwordEncoder.encode(usuario.getPassword())
-                    : usuario.getPassword());
+            if (encriptaClave) {
+                usuario.setPassword(
+                        passwordEncoder.encode(usuario.getPassword()));
+            }
 
             asignarRol = true;
 
         } else {
+
+            Usuario usuarioExistente =
+                    usuarioRepository.findById(idUsuario)
+                            .orElseThrow(() ->
+                                    new IllegalArgumentException(
+                                            "Usuario no encontrado."));
+
+            // Si no se escribe una contraseña nueva,
+            // conservar la contraseña cifrada existente.
             if (usuario.getPassword() == null
                     || usuario.getPassword().isBlank()) {
 
-                Usuario usuarioExistente =
-                        usuarioRepository.findById(usuario.getIdUsuario())
-                                .orElseThrow(() ->
-                                        new IllegalArgumentException(
-                                                "Usuario a modificar no encontrado."));
+                usuario.setPassword(usuarioExistente.getPassword());
 
-                usuario.setPassword(encriptaClave
-                        ? passwordEncoder.encode(
-                                usuarioExistente.getPassword())
-                        : usuarioExistente.getPassword());
+            } else if (encriptaClave) {
 
-            } else {
-                usuario.setPassword(encriptaClave
-                        ? passwordEncoder.encode(usuario.getPassword())
-                        : usuario.getPassword());
+                usuario.setPassword(
+                        passwordEncoder.encode(usuario.getPassword()));
             }
         }
 
-        usuario = usuarioRepository.save(usuario);
+        // Conservar la imagen anterior si no se carga otra.
+        if (idUsuario != null) {
+            Usuario usuarioExistente =
+                    usuarioRepository.findById(idUsuario)
+                            .orElseThrow(() ->
+                                    new IllegalArgumentException(
+                                            "Usuario no encontrado."));
 
+            if (imagenFile == null || imagenFile.isEmpty()) {
+                usuario.setRutaImagen(usuarioExistente.getRutaImagen());
+            }
+        }
+
+        Usuario usuarioGuardado = usuarioRepository.save(usuario);
+
+        // Guardar imagen nueva si se proporcionó.
         if (imagenFile != null && !imagenFile.isEmpty()) {
             try {
                 String rutaImagen =
                         localStorageService.guardarImagen(imagenFile);
 
-                usuario.setRutaImagen(rutaImagen);
-                usuarioRepository.save(usuario);
+                usuarioGuardado.setRutaImagen(rutaImagen);
+                usuarioRepository.save(usuarioGuardado);
 
             } catch (IOException e) {
                 throw new IllegalStateException(
@@ -147,55 +189,49 @@ public class UsuarioService {
             }
         }
 
+        // Asignar USER automáticamente a los usuarios nuevos.
         if (asignarRol) {
-            // Al crear un usuario se asigna el rol por defecto USER.
-            asignarRolPorUsername(usuario.getUsername(), "USER");
+            asignarRolPorUsername(
+                    usuarioGuardado.getUsername(), "USER");
         }
     }
 
     @Transactional
     public void delete(Integer idUsuario) {
-        if (!usuarioRepository.existsById(idUsuario)) {
-            throw new IllegalArgumentException(
-                    "El usuario con ID " + idUsuario + " no existe.");
-        }
 
-        try {
-            usuarioRepository.deleteById(idUsuario);
-        } catch (DataIntegrityViolationException e) {
-            throw new IllegalStateException(
-                    "No se puede eliminar el usuario. Tiene datos asociados.", e);
-        }
+        Usuario usuario = usuarioRepository.findById(idUsuario)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "El usuario no existe."));
+
+        // Eliminación lógica para conservar facturas e historial.
+        usuario.setActivo(false);
+
+        usuarioRepository.save(usuario);
     }
 
     @Transactional
-    public Usuario asignarRolPorUsername(String username, String rolStr) {
-        Optional<Usuario> usuarioOpt =
-                usuarioRepository.findByUsername(username);
+    public Usuario asignarRolPorUsername(
+            String username, String rolStr) {
 
-        if (usuarioOpt.isEmpty()) {
-            throw new RuntimeException(
-                    "Usuario no encontrado: " + username);
-        }
+        Usuario usuario = usuarioRepository.findByUsername(username)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "Usuario no encontrado: " + username));
 
-        Usuario usuario = usuarioOpt.get();
+        Rol rol = rolRepository.findByRol(rolStr)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "Rol no encontrado: " + rolStr));
 
-        Optional<Rol> rolOpt = rolRepository.findByRol(rolStr);
-
-        if (rolOpt.isEmpty()) {
-            throw new RuntimeException("Rol no encontrado.");
-        }
-
-        Rol rol = rolOpt.get();
         usuario.getRoles().add(rol);
 
         return usuarioRepository.save(usuario);
     }
 
-    // Sección para gestionar roles a usuarios.
-
     @Transactional(readOnly = true)
     public List<String> getRolesNombres() {
+
         return rolRepository.findAll().stream()
                 .map(Rol::getRol)
                 .toList();
@@ -203,15 +239,11 @@ public class UsuarioService {
 
     @Transactional
     public Usuario eliminarRol(String username, Integer idRol) {
-        Optional<Usuario> usuarioOpt =
-                usuarioRepository.findByUsername(username);
 
-        if (usuarioOpt.isEmpty()) {
-            throw new RuntimeException(
-                    "Usuario no encontrado: " + username);
-        }
-
-        Usuario usuario = usuarioOpt.get();
+        Usuario usuario = usuarioRepository.findByUsername(username)
+                .orElseThrow(() ->
+                        new IllegalArgumentException(
+                                "Usuario no encontrado: " + username));
 
         usuario.getRoles().removeIf(
                 rol -> rol.getIdRol().equals(idRol));
@@ -219,4 +251,3 @@ public class UsuarioService {
         return usuarioRepository.save(usuario);
     }
 }
-    
